@@ -1,0 +1,183 @@
+import { useMemo, useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router';
+import { useActiveCycle, useDoneSessions, useExerciseMap, useExercises, useTemplates } from '../../hooks/useData';
+import { create, ensureCycle, save } from '../../db/repo';
+import { getNextCycleIndex } from '../../domain/cycle';
+import type { Cycle, WorkoutTemplate } from '../../domain/types';
+import { Button, Card, Empty, MuscleChip, PageHeader, Segmented, Sheet, TextInput, cx } from '../../ui';
+import { muscleLabel, type MuscleId } from '../../domain/muscles';
+
+type Tab = 'workouts' | 'cycle' | 'exercises';
+
+export default function PlanPage() {
+  const [params, setParams] = useSearchParams();
+  const tab = (params.get('tab') as Tab) || 'workouts';
+  return (
+    <>
+      <PageHeader title="Plan" />
+      <Segmented
+        value={tab}
+        onChange={(t) => setParams({ tab: t }, { replace: true })}
+        options={[
+          { value: 'workouts', label: 'Workouts' },
+          { value: 'cycle', label: 'Cycle' },
+          { value: 'exercises', label: 'Exercises' },
+        ]}
+      />
+      <div className="mt-4">
+        {tab === 'workouts' && <WorkoutsTab />}
+        {tab === 'cycle' && <CycleTab />}
+        {tab === 'exercises' && <ExercisesTab />}
+      </div>
+    </>
+  );
+}
+
+function templateMuscles(t: WorkoutTemplate, exMap: Map<string, { primaryMuscles: MuscleId[] }> | undefined) {
+  const set = new Set<MuscleId>();
+  for (const it of t.items) exMap?.get(it.exerciseId)?.primaryMuscles.forEach((m) => set.add(m));
+  return [...set];
+}
+
+function WorkoutsTab() {
+  const templates = useTemplates();
+  const exMap = useExerciseMap();
+  const navigate = useNavigate();
+  const newTemplate = async () => {
+    const t = await create<WorkoutTemplate>('templates', { name: 'New workout', items: [] });
+    navigate(`/plan/template/${t.id}`);
+  };
+  if (!templates) return null;
+  return (
+    <div className="space-y-3">
+      {templates.length === 0 && <Empty>No workouts yet. Create one, e.g. “Push”, “Pull”, “Legs”.</Empty>}
+      {templates.map((t) => (
+        <Link key={t.id} to={`/plan/template/${t.id}`} className="block">
+          <Card>
+            <div className="flex items-baseline justify-between">
+              <div className="font-semibold">{t.name}</div>
+              <div className="text-xs text-slate-400">
+                {t.items.length} exercises · {t.items.reduce((a, i) => a + i.sets, 0)} sets
+              </div>
+            </div>
+            <div className="mt-2 flex flex-wrap gap-1">
+              {templateMuscles(t, exMap).map((m) => (
+                <MuscleChip key={m} muscle={m} />
+              ))}
+            </div>
+          </Card>
+        </Link>
+      ))}
+      <Button variant="primary" className="w-full" onClick={newTemplate}>
+        + New workout
+      </Button>
+    </div>
+  );
+}
+
+function CycleTab() {
+  const cycle = useActiveCycle();
+  const templates = useTemplates();
+  const sessions = useDoneSessions();
+  const [adding, setAdding] = useState(false);
+  const tMap = useMemo(() => new Map((templates ?? []).map((t) => [t.id, t])), [templates]);
+  const nextIdx = cycle && sessions ? getNextCycleIndex(cycle, sessions) : undefined;
+
+  const mutate = async (fn: (ids: string[]) => string[]) => {
+    const c: Cycle = cycle ?? (await ensureCycle());
+    await save('cycles', { ...c, templateIds: fn([...c.templateIds]) });
+  };
+  const move = (i: number, d: number) =>
+    mutate((ids) => {
+      const j = i + d;
+      if (j < 0 || j >= ids.length) return ids;
+      [ids[i], ids[j]] = [ids[j], ids[i]];
+      return ids;
+    });
+
+  const ids = cycle?.templateIds ?? [];
+  return (
+    <div className="space-y-3">
+      <p className="text-sm text-slate-400">
+        Workouts rotate in this order — not tied to weekdays. After you finish one, the next in line is suggested.
+      </p>
+      {ids.length === 0 && <Empty>Your cycle is empty. Add workouts in the order you want to rotate them.</Empty>}
+      <ol className="space-y-2">
+        {ids.map((id, i) => (
+          <li key={`${id}-${i}`}>
+            <Card className={cx('flex items-center gap-3 !py-3', i === nextIdx && 'ring-emerald-500/60')}>
+              <span className="w-6 text-center text-sm font-bold text-slate-500">{i + 1}</span>
+              <div className="flex-1">
+                <div className="font-medium">{tMap.get(id)?.name ?? 'Deleted workout'}</div>
+                {i === nextIdx && <div className="text-xs text-emerald-400">Up next</div>}
+              </div>
+              <button className="px-2 text-slate-400 disabled:opacity-20" disabled={i === 0} onClick={() => move(i, -1)} aria-label="Move up">
+                ▲
+              </button>
+              <button className="px-2 text-slate-400 disabled:opacity-20" disabled={i === ids.length - 1} onClick={() => move(i, 1)} aria-label="Move down">
+                ▼
+              </button>
+              <button className="px-2 text-rose-400" onClick={() => mutate((x) => x.filter((_, k) => k !== i))} aria-label="Remove">
+                ✕
+              </button>
+            </Card>
+          </li>
+        ))}
+      </ol>
+      <Button variant="primary" className="w-full" onClick={() => setAdding(true)} disabled={!templates?.length}>
+        + Add workout to cycle
+      </Button>
+      {!templates?.length && <p className="text-center text-xs text-slate-500">Create a workout first.</p>}
+      <Sheet open={adding} onClose={() => setAdding(false)} title="Add to cycle">
+        <ul className="divide-y divide-slate-800">
+          {templates?.map((t) => (
+            <li key={t.id}>
+              <button
+                className="w-full py-3 text-left font-medium"
+                onClick={async () => {
+                  await mutate((x) => [...x, t.id]);
+                  setAdding(false);
+                }}
+              >
+                {t.name}
+              </button>
+            </li>
+          ))}
+        </ul>
+      </Sheet>
+    </div>
+  );
+}
+
+function ExercisesTab() {
+  const exercises = useExercises();
+  const [q, setQ] = useState('');
+  const list = (exercises ?? []).filter((e) => e.name.toLowerCase().includes(q.trim().toLowerCase()));
+  return (
+    <div className="space-y-3">
+      <div className="flex gap-2">
+        <TextInput placeholder="Search exercises…" value={q} onChange={(e) => setQ(e.target.value)} />
+        <Link to="/plan/exercise/new">
+          <Button variant="primary" className="h-full whitespace-nowrap">
+            + New
+          </Button>
+        </Link>
+      </div>
+      <ul className="divide-y divide-slate-800 rounded-2xl bg-slate-900 px-4 ring-1 ring-slate-800">
+        {list.map((ex) => (
+          <li key={ex.id}>
+            <Link to={`/plan/exercise/${ex.id}`} className="block py-3">
+              <div className="font-medium">{ex.name}</div>
+              <div className="text-xs text-slate-400">
+                {ex.primaryMuscles.map(muscleLabel).join(', ')}
+                {ex.secondaryMuscles.length > 0 && (
+                  <span className="text-slate-500"> · {ex.secondaryMuscles.map(muscleLabel).join(', ')}</span>
+                )}
+              </div>
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
