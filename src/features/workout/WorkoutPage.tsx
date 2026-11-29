@@ -10,6 +10,8 @@ import { lastPerformance } from '../../domain/progress';
 import { prescription } from '../../domain/format';
 import { isWorkingSet, type Session, type SessionExercise } from '../../domain/types';
 import { lastWarmups, nextOpenSet, prefillSets, swapExercise } from '../../domain/sessionBuilder';
+import { moveItem, movedIndex } from '../../domain/cycle';
+import { SortableList, occurrenceKeys } from '../../ui/SortableList';
 import { Button, Card, Empty, PageHeader, Sheet, cx } from '../../ui';
 import { ExercisePicker } from '../plan/ExercisePicker';
 import { FocusedExercise } from './FocusedExercise';
@@ -112,16 +114,12 @@ function ActiveWorkout({ sessionId }: { sessionId: string }) {
     if (nextOpenSet(next) < 0) setFocus(null); // exercise finished → next unfinished one
   };
 
-  const move = (i: number, dir: -1 | 1) => {
-    update((s) => {
-      const ex = [...s.exercises];
-      const j = i + dir;
-      if (j < 0 || j >= ex.length) return s;
-      [ex[i], ex[j]] = [ex[j], ex[i]];
-      return { ...s, exercises: ex };
-    });
-    jump(null);
+  const reorder = (from: number, to: number) => {
+    update((s) => ({ ...s, exercises: moveItem(s.exercises, from, to) }));
+    // Keep the exercise you're on selected, wherever it moved to.
+    if (exIdx >= 0) setFocus(movedIndex(exIdx, from, to));
   };
+  const exKeys = occurrenceKeys(exercises.map((e) => e.exerciseId));
 
   const finish = async () => {
     if (doneSets === 0 && !confirm('No working sets completed. Finish anyway?')) return;
@@ -255,15 +253,21 @@ function ActiveWorkout({ sessionId }: { sessionId: string }) {
       </div>
 
       <Sheet open={overview} onClose={() => setOverview(false)} title="Exercises">
-        <ul className="space-y-2">
-          {exercises.map((e, i) => {
+        <p className="mb-2 text-xs text-slate-500">Tap to jump to an exercise · drag ≡ to change the order.</p>
+        <SortableList
+          items={exercises}
+          keyOf={(_, i) => exKeys[i]}
+          itemLabel={(e) => exMap?.get(e.exerciseId)?.name ?? 'exercise'}
+          onReorder={reorder}
+          renderItem={(e, i, handle) => {
             const working = e.sets.filter((s) => !s.warmup);
             const d = working.filter((s) => s.done).length;
             const complete = e.sets.length > 0 && e.sets.every((s) => s.done);
             return (
-              <li key={`${e.exerciseId}-${i}`} className={cx('flex items-center gap-2 rounded-xl p-2 ring-1', i === exIdx ? 'bg-slate-800 ring-emerald-500/60' : 'ring-slate-800')}>
+              <div className={cx('flex items-center gap-1 rounded-xl bg-slate-900 p-1.5 ring-1', i === exIdx ? 'ring-emerald-500/60' : 'ring-slate-800')}>
+                {handle}
                 <button
-                  className="flex-1 text-left"
+                  className="flex-1 py-1 text-left"
                   onClick={() => {
                     jump(i);
                     setOverview(false);
@@ -277,15 +281,9 @@ function ActiveWorkout({ sessionId }: { sessionId: string }) {
                     {d}/{working.length} sets · {seSummary(e)}
                   </div>
                 </button>
-                <button className="px-1.5 text-slate-400 disabled:opacity-20" disabled={i === 0} onClick={() => move(i, -1)} aria-label="Move up">
-                  ▲
-                </button>
-                <button className="px-1.5 text-slate-400 disabled:opacity-20" disabled={i === exercises.length - 1} onClick={() => move(i, 1)} aria-label="Move down">
-                  ▼
-                </button>
                 <button
-                  className="px-1.5 text-rose-400"
-                  aria-label="Remove exercise"
+                  className="px-2 py-2 text-rose-400"
+                  aria-label={`Remove ${exMap?.get(e.exerciseId)?.name ?? 'exercise'}`}
                   onClick={() => {
                     if (e.sets.some((s) => s.done) && !confirm('Remove this exercise and its logged sets?')) return;
                     update((s) => ({ ...s, exercises: s.exercises.filter((_, k) => k !== i) }));
@@ -294,10 +292,10 @@ function ActiveWorkout({ sessionId }: { sessionId: string }) {
                 >
                   ✕
                 </button>
-              </li>
+              </div>
             );
-          })}
-        </ul>
+          }}
+        />
         <Button
           className="mt-3 w-full"
           onClick={() => {

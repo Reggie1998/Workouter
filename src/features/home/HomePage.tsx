@@ -9,8 +9,8 @@ import {
   useTemplates,
 } from '../../hooks/useData';
 import { useNow } from '../../hooks/useNow';
-import { startSession } from '../../db/repo';
-import { getNextCycleIndex } from '../../domain/cycle';
+import { save, startSession } from '../../db/repo';
+import { getNextCycleIndex, setNextInCycle } from '../../domain/cycle';
 import { pickExerciseForItem } from '../../domain/sessionBuilder';
 import { prescription } from '../../domain/format';
 import { formatDate, formatDuration, weekRange } from '../../domain/time';
@@ -128,7 +128,7 @@ export default function HomePage() {
             </p>
           )}
           <Button className="mt-2 w-full" onClick={() => setPicking(true)}>
-            Pick another workout
+            Change workout
           </Button>
         </Card>
       )}
@@ -163,22 +163,65 @@ export default function HomePage() {
         ))}
       </ul>
 
-      <Sheet open={picking} onClose={() => setPicking(false)} title="Start a workout">
-        <ul className="divide-y divide-slate-800">
-          {templates.map((t) => (
-            <li key={t.id}>
-              <button className="flex w-full items-center justify-between py-3 text-left" onClick={() => start(t)}>
-                <span className="font-medium">{t.name}</span>
-                <span className="text-xs text-slate-500">{t.items.length} exercises</span>
-              </button>
-            </li>
-          ))}
-          <li>
-            <button className="w-full py-3 text-left text-emerald-400" onClick={() => start()}>
-              + Empty workout
-            </button>
-          </li>
-        </ul>
+      <Sheet open={picking} onClose={() => setPicking(false)} title="Change workout">
+        {cycle && cycle.templateIds.length > 0 && (
+          <>
+            <div className="mb-1 text-xs uppercase tracking-wide text-slate-500">Your cycle</div>
+            <ul className="mb-4 divide-y divide-slate-800">
+              {cycle.templateIds.map((id, i) => {
+                const t = tMap.get(id);
+                if (!t) return null;
+                const isNext = i === nextIdx;
+                return (
+                  <li key={`${id}-${i}`} className="flex items-center gap-2 py-2">
+                    <div className="flex-1">
+                      <div className="font-medium">{t.name}</div>
+                      <div className={isNext ? 'text-xs text-emerald-400' : 'text-xs text-slate-500'}>{isNext ? 'Up next' : `${t.items.length} exercises`}</div>
+                    </div>
+                    {!isNext && (
+                      <button
+                        className="rounded-lg bg-slate-800 px-3 py-2 text-sm text-emerald-300"
+                        onClick={async () => {
+                          await save('cycles', setNextInCycle(cycle, i));
+                          setPicking(false);
+                        }}
+                      >
+                        Set next
+                      </button>
+                    )}
+                    <button className="rounded-lg bg-emerald-500 px-3 py-2 text-sm font-semibold text-slate-950" onClick={() => start(t, i)}>
+                      Start
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </>
+        )}
+        {templates.some((t) => !cycle?.templateIds.includes(t.id)) && (
+          <>
+            <div className="mb-1 text-xs uppercase tracking-wide text-slate-500">Other workouts</div>
+            <ul className="mb-4 divide-y divide-slate-800">
+              {templates
+                .filter((t) => !cycle?.templateIds.includes(t.id))
+                .map((t) => (
+                  <li key={t.id} className="flex items-center gap-2 py-2">
+                    <div className="flex-1">
+                      <div className="font-medium">{t.name}</div>
+                      <div className="text-xs text-slate-500">{t.items.length} exercises</div>
+                    </div>
+                    <button className="rounded-lg bg-emerald-500 px-3 py-2 text-sm font-semibold text-slate-950" onClick={() => start(t)}>
+                      Start
+                    </button>
+                  </li>
+                ))}
+            </ul>
+          </>
+        )}
+        <button className="w-full py-2 text-left text-emerald-400" onClick={() => start()}>
+          + Empty workout
+        </button>
+        <p className="mt-2 text-xs text-slate-500">“Set next” changes what's up next without starting it. The cycle continues from whatever you finish.</p>
       </Sheet>
     </>
   );

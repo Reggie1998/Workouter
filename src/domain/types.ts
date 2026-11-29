@@ -49,6 +49,9 @@ export interface Cycle extends BaseRecord {
   name: string;
   templateIds: string[];
   active: boolean;
+  /** Manually chosen "up next" position; applies until a workout is finished after `nextSetAt`. */
+  nextIndex?: number;
+  nextSetAt?: number;
 }
 
 export interface SetLog {

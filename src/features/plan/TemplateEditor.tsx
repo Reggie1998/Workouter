@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { SortableList, occurrenceKeys } from '../../ui/SortableList';
+import { moveItem as moveArray } from '../../domain/cycle';
 import { useNavigate, useParams } from 'react-router';
 import { useActiveSession, useActiveCycle, useDoneSessions, useExerciseMap, useTemplate } from '../../hooks/useData';
 import { remove, save, startSession } from '../../db/repo';
@@ -43,14 +45,8 @@ export default function TemplateEditor() {
   };
   const setItem = (i: number, patch: Partial<TemplateItem>) =>
     change((d) => ({ ...d, items: d.items.map((it, k) => (k === i ? { ...it, ...patch } : it)) }));
-  const moveItem = (i: number, dir: number) =>
-    change((d) => {
-      const items = [...d.items];
-      const j = i + dir;
-      if (j < 0 || j >= items.length) return d;
-      [items[i], items[j]] = [items[j], items[i]];
-      return { ...d, items };
-    });
+  const moveItem = (from: number, to: number) => change((d) => ({ ...d, items: moveArray(d.items, from, to) }));
+  const keys = occurrenceKeys(draft.items.map((it) => it.exerciseId));
 
   const start = async () => {
     await save('templates', draft);
@@ -82,20 +78,25 @@ export default function TemplateEditor() {
         </div>
 
         {draft.items.length === 0 && <Empty>Add exercises to this workout.</Empty>}
-        {draft.items.map((it, i) => (
-          <ItemEditor
-            key={`${it.exerciseId}-${i}`}
-            item={it}
-            exMap={exMap}
-            nextUp={sessions && it.rotate ? pickExerciseForItem(it, draft.id, sessions) : undefined}
-            onChange={(patch) => setItem(i, patch)}
-            onRemove={() => change((d) => ({ ...d, items: d.items.filter((_, k) => k !== i) }))}
-            onMove={(dir) => moveItem(i, dir)}
-            canMoveUp={i > 0}
-            canMoveDown={i < draft.items.length - 1}
-            onAddAlternative={() => setPicking({ mode: 'alt', index: i })}
-          />
-        ))}
+        {draft.items.length > 1 && <p className="text-xs text-slate-500">Drag ≡ to change the exercise order.</p>}
+        <SortableList
+          className="!space-y-4"
+          items={draft.items}
+          keyOf={(_, i) => keys[i]}
+          itemLabel={(it) => exMap?.get(it.exerciseId)?.name ?? 'exercise'}
+          onReorder={moveItem}
+          renderItem={(it, i, handle) => (
+            <ItemEditor
+              item={it}
+              exMap={exMap}
+              handle={handle}
+              nextUp={sessions && it.rotate ? pickExerciseForItem(it, draft.id, sessions) : undefined}
+              onChange={(patch) => setItem(i, patch)}
+              onRemove={() => change((d) => ({ ...d, items: d.items.filter((_, k) => k !== i) }))}
+              onAddAlternative={() => setPicking({ mode: 'alt', index: i })}
+            />
+          )}
+        />
 
         <Button className="w-full" onClick={() => setPicking({ mode: 'add' })}>
           + Add exercise
@@ -127,9 +128,7 @@ function ItemEditor({
   nextUp,
   onChange,
   onRemove,
-  onMove,
-  canMoveUp,
-  canMoveDown,
+  handle,
   onAddAlternative,
 }: {
   item: TemplateItem;
@@ -137,9 +136,8 @@ function ItemEditor({
   nextUp?: string;
   onChange: (patch: Partial<TemplateItem>) => void;
   onRemove: () => void;
-  onMove: (dir: number) => void;
-  canMoveUp: boolean;
-  canMoveDown: boolean;
+  /** Drag grip from the sortable list. */
+  handle: ReactNode;
   onAddAlternative: () => void;
 }) {
   const ex = exMap?.get(it.exerciseId);
@@ -149,8 +147,9 @@ function ItemEditor({
   const [open, setOpen] = useState(false);
 
   return (
-    <Card className="space-y-3">
-      <div className="flex items-start gap-2">
+    <Card className="space-y-3 !pl-2">
+      <div className="flex items-start gap-1">
+        {handle}
         <button className="flex-1 text-left" onClick={() => setOpen(!open)} aria-expanded={open}>
           <div className="font-semibold">
             {ex?.name ?? 'Unknown exercise'}
@@ -163,13 +162,7 @@ function ItemEditor({
           </div>
           <div className="mt-1.5 text-xs text-emerald-400">{open ? '▾ Done editing' : '▸ Edit sets, reps, rest, alternatives'}</div>
         </button>
-        <button className="px-1.5 text-slate-400 disabled:opacity-20" disabled={!canMoveUp} onClick={() => onMove(-1)} aria-label="Move up">
-          ▲
-        </button>
-        <button className="px-1.5 text-slate-400 disabled:opacity-20" disabled={!canMoveDown} onClick={() => onMove(1)} aria-label="Move down">
-          ▼
-        </button>
-        <button className="px-1.5 text-rose-400" onClick={onRemove} aria-label="Remove exercise">
+        <button className="px-1.5 py-2 text-rose-400" onClick={onRemove} aria-label="Remove exercise">
           ✕
         </button>
       </div>

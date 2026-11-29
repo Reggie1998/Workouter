@@ -1,9 +1,10 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { useActiveCycle, useDoneSessions, useExerciseMap, useExercises, useTemplates } from '../../hooks/useData';
 import { create, ensureCycle, save } from '../../db/repo';
 import { addPlan, PUSH_PULL_LOWER } from '../../db/plans';
-import { getNextCycleIndex } from '../../domain/cycle';
+import { getNextCycleIndex, removeFromCycle, reorderCycle, setNextInCycle } from '../../domain/cycle';
+import { SortableList, occurrenceKeys } from '../../ui/SortableList';
 import type { Cycle, WorkoutTemplate } from '../../domain/types';
 import { Button, Card, Empty, MuscleChip, PageHeader, Segmented, Sheet, TextInput, cx } from '../../ui';
 import { muscleLabel, type MuscleId } from '../../domain/muscles';
@@ -100,54 +101,59 @@ function StarterPlanCard() {
 }
 
 function CycleTab() {
-  const cycle = useActiveCycle();
+  const stored = useActiveCycle();
   const templates = useTemplates();
   const sessions = useDoneSessions();
   const [adding, setAdding] = useState(false);
+  // Optimistic copy so a drop doesn't flicker back while the DB write round-trips.
+  const [optimistic, setOptimistic] = useState<Cycle | null>(null);
+  useEffect(() => {
+    if (optimistic && stored && stored.updatedAt >= optimistic.updatedAt) setOptimistic(null);
+  }, [stored, optimistic]);
+  const cycle = optimistic ?? stored;
   const tMap = useMemo(() => new Map((templates ?? []).map((t) => [t.id, t])), [templates]);
   const nextIdx = cycle && sessions ? getNextCycleIndex(cycle, sessions) : undefined;
 
-  const mutate = async (fn: (ids: string[]) => string[]) => {
-    const c: Cycle = cycle ?? (await ensureCycle());
-    await save('cycles', { ...c, templateIds: fn([...c.templateIds]) });
+  const mutate = async (fn: (c: Cycle) => Cycle) => {
+    const base: Cycle = cycle ?? (await ensureCycle());
+    const next = { ...fn(base), updatedAt: Date.now() };
+    setOptimistic(next);
+    await save('cycles', next);
   };
-  const move = (i: number, d: number) =>
-    mutate((ids) => {
-      const j = i + d;
-      if (j < 0 || j >= ids.length) return ids;
-      [ids[i], ids[j]] = [ids[j], ids[i]];
-      return ids;
-    });
 
   const ids = cycle?.templateIds ?? [];
+  const keys = occurrenceKeys(ids);
   return (
     <div className="space-y-3">
       <p className="text-sm text-slate-400">
-        Workouts rotate in this order — not tied to weekdays. After you finish one, the next in line is suggested.
+        Workouts rotate in this order, not tied to weekdays. Drag <span className="text-slate-200">≡</span> to reorder; tap{' '}
+        <span className="text-slate-200">Set next</span> to choose what's up next.
       </p>
       {ids.length === 0 && <Empty>Your cycle is empty. Add workouts in the order you want to rotate them.</Empty>}
-      <ol className="space-y-2">
-        {ids.map((id, i) => (
-          <li key={`${id}-${i}`}>
-            <Card className={cx('flex items-center gap-3 !py-3', i === nextIdx && 'ring-emerald-500/60')}>
-              <span className="w-6 text-center text-sm font-bold text-slate-500">{i + 1}</span>
-              <div className="flex-1">
-                <div className="font-medium">{tMap.get(id)?.name ?? 'Deleted workout'}</div>
-                {i === nextIdx && <div className="text-xs text-emerald-400">Up next</div>}
-              </div>
-              <button className="px-2 text-slate-400 disabled:opacity-20" disabled={i === 0} onClick={() => move(i, -1)} aria-label="Move up">
-                ▲
+      <SortableList
+        items={ids}
+        keyOf={(_, i) => keys[i]}
+        itemLabel={(id) => tMap.get(id)?.name ?? 'workout'}
+        onReorder={(from, to) => mutate((c) => reorderCycle(c, from, to))}
+        renderItem={(id, i, handle) => (
+          <Card className={cx('flex items-center gap-2 !py-2 !pl-2', i === nextIdx && 'ring-emerald-500/60')}>
+            {handle}
+            <span className="w-5 text-center text-sm font-bold text-slate-500">{i + 1}</span>
+            <div className="flex-1">
+              <div className="font-medium">{tMap.get(id)?.name ?? 'Deleted workout'}</div>
+              {i === nextIdx && <div className="text-xs text-emerald-400">Up next</div>}
+            </div>
+            {i !== nextIdx && (
+              <button className="rounded-lg bg-slate-800 px-2.5 py-1.5 text-xs text-emerald-300" onClick={() => mutate((c) => setNextInCycle(c, i))}>
+                Set next
               </button>
-              <button className="px-2 text-slate-400 disabled:opacity-20" disabled={i === ids.length - 1} onClick={() => move(i, 1)} aria-label="Move down">
-                ▼
-              </button>
-              <button className="px-2 text-rose-400" onClick={() => mutate((x) => x.filter((_, k) => k !== i))} aria-label="Remove">
-                ✕
-              </button>
-            </Card>
-          </li>
-        ))}
-      </ol>
+            )}
+            <button className="px-2 text-rose-400" onClick={() => mutate((c) => removeFromCycle(c, i))} aria-label={`Remove ${tMap.get(id)?.name ?? 'workout'} from cycle`}>
+              ✕
+            </button>
+          </Card>
+        )}
+      />
       <Button variant="primary" className="w-full" onClick={() => setAdding(true)} disabled={!templates?.length}>
         + Add workout to cycle
       </Button>
@@ -159,7 +165,7 @@ function CycleTab() {
               <button
                 className="w-full py-3 text-left font-medium"
                 onClick={async () => {
-                  await mutate((x) => [...x, t.id]);
+                  await mutate((c) => ({ ...c, templateIds: [...c.templateIds, t.id] }));
                   setAdding(false);
                 }}
               >

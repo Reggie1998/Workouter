@@ -141,6 +141,9 @@ export function Sheet({ open, onClose, title, children }: { open: boolean; onClo
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/60" onClick={onClose}>
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
         className="flex max-h-[85vh] w-full max-w-lg flex-col rounded-t-3xl bg-slate-900 ring-1 ring-slate-800"
         onClick={(e) => e.stopPropagation()}
       >
