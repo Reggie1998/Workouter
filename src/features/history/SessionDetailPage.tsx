@@ -74,6 +74,8 @@ export default function SessionDetailPage() {
             key={`${se.exerciseId}-${i}`}
             se={se}
             exercise={exMap?.get(se.exerciseId)}
+            exMap={exMap}
+            onSwap={(id) => setExercise(i, { ...se, exerciseId: id })}
             unit={weightUnit}
             weightStep={weightUnit === 'kg' ? 2.5 : 5}
             onChange={(next) => setExercise(i, next)}

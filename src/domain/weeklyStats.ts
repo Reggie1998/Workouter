@@ -1,6 +1,6 @@
 import { MUSCLE_IDS, type MuscleId } from './muscles';
 import { inRange, type Range } from './time';
-import type { Exercise, Session, Settings } from './types';
+import { isWorkingSet, type Exercise, type Session, type Settings } from './types';
 
 export type MuscleStatus = 'red' | 'yellow' | 'green';
 
@@ -32,7 +32,7 @@ export function targetFor(muscle: MuscleId, settings: WeightSettings): number {
 /**
  * Per-session contribution of each muscle: the maximum weight among the
  * exercises that hit it — doing 3 chest exercises still counts as one chest session.
- * Only exercises with at least one completed set count.
+ * Only exercises with at least one completed working (non-warm-up) set count.
  */
 export function sessionMuscleContribution(
   session: Session,
@@ -44,7 +44,7 @@ export function sessionMuscleContribution(
   for (const se of session.exercises) {
     const ex = exercises.get(se.exerciseId);
     if (!ex) continue;
-    const doneSets = se.sets.filter((s) => s.done).length;
+    const doneSets = se.sets.filter(isWorkingSet).length;
     if (doneSets === 0) continue;
     const apply = (muscles: MuscleId[], w: number) => {
       for (const m of muscles) {

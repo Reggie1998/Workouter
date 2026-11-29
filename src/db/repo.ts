@@ -9,7 +9,7 @@ import {
   type WorkoutTemplate,
 } from '../domain/types';
 import { closeRests, totalRestSec } from '../domain/timer';
-import { lastPerformance } from '../domain/progress';
+import { buildSessionExercise } from '../domain/sessionBuilder';
 
 export const SETTINGS_ID = 'settings';
 
@@ -102,24 +102,9 @@ export async function startSession(opts: {
   if (existing) return existing;
   const { template } = opts;
   const done = template ? await listDoneSessions() : [];
-  const exercises = (template?.items ?? []).map((item) => {
-    // Pre-fill with last performance if available, else template targets.
-    const last = lastPerformance(item.exerciseId, done);
-    return {
-      exerciseId: item.exerciseId,
-      restSec: item.restSec,
-      repsMin: item.repsMin,
-      repsMax: item.repsMax,
-      sets: Array.from({ length: item.sets }, (_, i) => {
-        const prev = last?.sets[Math.min(i, last.sets.length - 1)];
-        return {
-          reps: prev?.reps ?? item.repsMax,
-          weight: prev?.weight ?? item.targetWeight ?? 0,
-          done: false,
-        };
-      }),
-    };
-  });
+  const step = (await getSettings()).weightUnit === 'lb' ? 5 : 2.5;
+  // Rotating slots pick their next exercise; sets are pre-filled from last performance.
+  const exercises = (template?.items ?? []).map((item) => buildSessionExercise(item, template?.id, done, step));
   return create<Session>('sessions', {
     name: opts.name ?? template?.name ?? 'Free workout',
     templateId: template?.id,

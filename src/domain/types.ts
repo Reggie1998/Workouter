@@ -17,10 +17,25 @@ export interface Exercise extends BaseRecord {
 }
 
 export interface TemplateItem {
+  /** Default exercise (first option). */
   exerciseId: string;
+  /**
+   * Other exercises for this slot. With `rotate`, the slot cycles through
+   * [exerciseId, ...alternatives] each time the workout is done; otherwise
+   * they're swap options during the workout ("Dips or machine press").
+   */
+  alternatives?: string[];
+  rotate?: boolean;
+  /** Working sets pre-filled in the workout (= max sets). */
   sets: number;
+  /** If lower than `sets`, the sets above it are optional ("1–3 sets"). */
+  setsMin?: number;
+  /** Warm-up sets before the working sets. They don't count in stats. */
+  warmupSets?: number;
   repsMin: number;
   repsMax: number;
+  /** "Max reps" / "till failure" instead of a rep range. */
+  toFailure?: boolean;
   targetWeight?: number;
   restSec: number;
 }
@@ -41,13 +56,22 @@ export interface SetLog {
   weight: number;
   done: boolean;
   completedAt?: number;
+  /** Warm-up sets are logged but excluded from stats, PRs and volume. */
+  warmup?: boolean;
 }
+
+/** A completed set that counts toward stats (not a warm-up). */
+export const isWorkingSet = (s: SetLog) => s.done && !s.warmup;
 
 export interface SessionExercise {
   exerciseId: string;
+  /** All exercises this slot may be swapped between (from the template). */
+  options?: string[];
   restSec: number;
   repsMin?: number;
   repsMax?: number;
+  toFailure?: boolean;
+  setsMin?: number;
   sets: SetLog[];
 }
 

@@ -7,7 +7,8 @@ import { discardSession, finishSession } from '../../db/repo';
 import { activeRest, closeRests, sessionElapsedSec, totalRestSec } from '../../domain/timer';
 import { formatDuration } from '../../domain/time';
 import { lastPerformance } from '../../domain/progress';
-import type { Session, SessionExercise } from '../../domain/types';
+import { isWorkingSet, type Session, type SessionExercise } from '../../domain/types';
+import { prefillSets, swapExercise } from '../../domain/sessionBuilder';
 import { Button, Empty, PageHeader } from '../../ui';
 import { ExercisePicker } from '../plan/ExercisePicker';
 import { ExerciseLogCard } from './ExerciseLogCard';
@@ -57,8 +58,9 @@ function ActiveWorkout({ sessionId }: { sessionId: string }) {
   const rest = activeRest(session);
   const unit = settings.weightUnit;
   const weightStep = unit === 'kg' ? 2.5 : 5;
-  const doneSets = session.exercises.reduce((a, e) => a + e.sets.filter((s) => s.done).length, 0);
-  const totalSets = session.exercises.reduce((a, e) => a + e.sets.length, 0);
+  // Header counts working sets only (warm-ups are logged but not counted).
+  const doneSets = session.exercises.reduce((a, e) => a + e.sets.filter(isWorkingSet).length, 0);
+  const totalSets = session.exercises.reduce((a, e) => a + e.sets.filter((s) => !s.warmup).length, 0);
 
   const setExercise = (i: number, se: SessionExercise) =>
     update((s) => ({ ...s, exercises: s.exercises.map((x, k) => (k === i ? se : x)) }));
@@ -73,7 +75,7 @@ function ActiveWorkout({ sessionId }: { sessionId: string }) {
     });
 
   const finish = async () => {
-    if (doneSets === 0 && !confirm('No sets completed. Finish anyway?')) return;
+    if (doneSets === 0 && !confirm('No working sets completed. Finish anyway?')) return;
     // Keep only completed sets in the record.
     const cleaned: Session = {
       ...session,
@@ -115,15 +117,19 @@ function ActiveWorkout({ sessionId }: { sessionId: string }) {
             key={`${se.exerciseId}-${i}`}
             se={se}
             exercise={exMap?.get(se.exerciseId)}
+            exMap={exMap}
             last={lastByExercise.get(se.exerciseId)}
             unit={unit}
             weightStep={weightStep}
             onChange={(next) => setExercise(i, next)}
-            onSetDone={() => {
+            onSetDone={(setIdx) => {
               unlockAudio();
-              const sec = se.restSec || exMap?.get(se.exerciseId)?.defaultRestSec || 90;
+              const full = se.restSec || exMap?.get(se.exerciseId)?.defaultRestSec || 90;
+              // Shorter break after a warm-up set.
+              const sec = se.sets[setIdx]?.warmup ? Math.min(full, 90) : full;
               update((s) => startRest(s, sec));
             }}
+            onSwap={(id) => setExercise(i, swapExercise(se, id, done ?? [], weightStep))}
             onRemove={() => {
               if (se.sets.some((s) => s.done) && !confirm('Remove this exercise and its logged sets?')) return;
               update((s) => ({ ...s, exercises: s.exercises.filter((_, k) => k !== i) }));
@@ -167,20 +173,10 @@ function ActiveWorkout({ sessionId }: { sessionId: string }) {
         onClose={() => setPicking(false)}
         onPick={(ex) => {
           const last = done ? lastPerformance(ex.id, done) : undefined;
+          const sets = prefillSets(ex.id, { sets: last?.sets.length ?? 3, repsMax: 10 }, done ?? [], weightStep);
           update((s) => ({
             ...s,
-            exercises: [
-              ...s.exercises,
-              {
-                exerciseId: ex.id,
-                restSec: ex.defaultRestSec,
-                sets: (last?.sets ?? [{ reps: 10, weight: 0 }, { reps: 10, weight: 0 }, { reps: 10, weight: 0 }]).map((x) => ({
-                  reps: x.reps,
-                  weight: x.weight,
-                  done: false,
-                })),
-              },
-            ],
+            exercises: [...s.exercises, { exerciseId: ex.id, restSec: ex.defaultRestSec, sets }],
           }));
           setPicking(false);
         }}

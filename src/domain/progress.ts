@@ -1,4 +1,4 @@
-import type { Exercise, Session, WeekStart } from './types';
+import { isWorkingSet, type Exercise, type Session, type WeekStart } from './types';
 import { MUSCLE_IDS, type MuscleId } from './muscles';
 import { weekRange } from './time';
 import { muscleStats, type WeightSettings } from './weeklyStats';
@@ -19,7 +19,7 @@ function doneSessionsAsc(sessions: Session[]): Session[] {
 }
 
 function doneSetsFor(session: Session, exerciseId: string) {
-  return session.exercises.filter((e) => e.exerciseId === exerciseId).flatMap((e) => e.sets.filter((x) => x.done));
+  return session.exercises.filter((e) => e.exerciseId === exerciseId).flatMap((e) => e.sets.filter(isWorkingSet));
 }
 
 export interface ExerciseSessionPoint {
@@ -110,7 +110,7 @@ export function sessionVolume(session: Session): { sets: number; reps: number; v
   let volume = 0;
   for (const e of session.exercises)
     for (const s of e.sets)
-      if (s.done) {
+      if (isWorkingSet(s)) {
         sets++;
         reps += s.reps;
         volume += s.reps * s.weight;

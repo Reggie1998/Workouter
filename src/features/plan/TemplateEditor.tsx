@@ -1,21 +1,26 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
-import { useActiveSession, useActiveCycle, useExerciseMap, useTemplate } from '../../hooks/useData';
+import { useActiveSession, useActiveCycle, useDoneSessions, useExerciseMap, useTemplate } from '../../hooks/useData';
 import { remove, save, startSession } from '../../db/repo';
-import type { TemplateItem, WorkoutTemplate } from '../../domain/types';
-import { Button, Card, Empty, Label, MuscleChip, PageHeader, Stepper, TextInput } from '../../ui';
-import { ExercisePicker } from './ExercisePicker';
+import type { Exercise, TemplateItem, WorkoutTemplate } from '../../domain/types';
+import { pickExerciseForItem, slotOptions } from '../../domain/sessionBuilder';
+import { prescription } from '../../domain/format';
 import { formatDuration } from '../../domain/time';
+import { Button, Card, Empty, Label, MuscleChip, PageHeader, Segmented, Stepper, TextInput, cx } from '../../ui';
+import { ExercisePicker } from './ExercisePicker';
+
+type Picking = { mode: 'add' } | { mode: 'alt'; index: number } | null;
 
 export default function TemplateEditor() {
   const { id } = useParams();
   const stored = useTemplate(id);
   const exMap = useExerciseMap();
+  const sessions = useDoneSessions();
   const active = useActiveSession();
   const cycle = useActiveCycle();
   const navigate = useNavigate();
   const [draft, setDraft] = useState<WorkoutTemplate | null>(null);
-  const [picking, setPicking] = useState(false);
+  const [picking, setPicking] = useState<Picking>(null);
   const dirty = useRef(false);
 
   useEffect(() => {
@@ -49,13 +54,22 @@ export default function TemplateEditor() {
 
   const start = async () => {
     await save('templates', draft);
-    const idx = cycle?.templateIds.indexOf(draft.id);
-    await startSession({
-      template: draft,
-      cycleId: idx !== undefined && idx >= 0 ? cycle!.id : undefined,
-      cycleIndex: idx !== undefined && idx >= 0 ? idx : undefined,
-    });
+    const idx = cycle?.templateIds.indexOf(draft.id) ?? -1;
+    await startSession({ template: draft, cycleId: idx >= 0 ? cycle!.id : undefined, cycleIndex: idx >= 0 ? idx : undefined });
     navigate('/workout');
+  };
+
+  const onPick = (ex: Exercise) => {
+    if (picking?.mode === 'alt') {
+      const it = draft.items[picking.index];
+      if (!slotOptions(it).includes(ex.id)) setItem(picking.index, { alternatives: [...(it.alternatives ?? []), ex.id] });
+    } else {
+      change((d) => ({
+        ...d,
+        items: [...d.items, { exerciseId: ex.id, sets: 3, repsMin: 8, repsMax: 12, restSec: ex.defaultRestSec }],
+      }));
+    }
+    setPicking(null);
   };
 
   return (
@@ -68,69 +82,22 @@ export default function TemplateEditor() {
         </div>
 
         {draft.items.length === 0 && <Empty>Add exercises to this workout.</Empty>}
-        {draft.items.map((it, i) => {
-          const ex = exMap?.get(it.exerciseId);
-          return (
-            <Card key={`${it.exerciseId}-${i}`} className="space-y-3">
-              <div className="flex items-start gap-2">
-                <div className="flex-1">
-                  <div className="font-semibold">{ex?.name ?? 'Unknown exercise'}</div>
-                  <div className="mt-1 flex flex-wrap gap-1">
-                    {ex?.primaryMuscles.map((m) => <MuscleChip key={m} muscle={m} />)}
-                    {ex?.secondaryMuscles.map((m) => <MuscleChip key={m} muscle={m} kind="secondary" />)}
-                  </div>
-                </div>
-                <button className="px-1.5 text-slate-400 disabled:opacity-20" disabled={i === 0} onClick={() => moveItem(i, -1)} aria-label="Move up">
-                  ▲
-                </button>
-                <button className="px-1.5 text-slate-400 disabled:opacity-20" disabled={i === draft.items.length - 1} onClick={() => moveItem(i, 1)} aria-label="Move down">
-                  ▼
-                </button>
-                <button
-                  className="px-1.5 text-rose-400"
-                  onClick={() => change((d) => ({ ...d, items: d.items.filter((_, k) => k !== i) }))}
-                  aria-label="Remove exercise"
-                >
-                  ✕
-                </button>
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <Label>Sets</Label>
-                  <Stepper label="sets" value={it.sets} min={1} onChange={(v) => setItem(i, { sets: Math.max(1, Math.round(v)) })} />
-                </div>
-                <div>
-                  <Label>Rest · {formatDuration(it.restSec)}</Label>
-                  <Stepper label="rest seconds" value={it.restSec} step={15} onChange={(v) => setItem(i, { restSec: Math.round(v) })} />
-                </div>
-                <div>
-                  <Label>Reps min</Label>
-                  <Stepper
-                    label="min reps"
-                    value={it.repsMin}
-                    min={1}
-                    onChange={(v) => setItem(i, { repsMin: Math.round(v), repsMax: Math.max(it.repsMax, Math.round(v)) })}
-                  />
-                </div>
-                <div>
-                  <Label>Reps max</Label>
-                  <Stepper
-                    label="max reps"
-                    value={it.repsMax}
-                    min={1}
-                    onChange={(v) => setItem(i, { repsMax: Math.round(v), repsMin: Math.min(it.repsMin, Math.round(v)) })}
-                  />
-                </div>
-                <div className="col-span-2">
-                  <Label>Start weight (used if no history yet)</Label>
-                  <Stepper label="target weight" value={it.targetWeight ?? 0} step={2.5} onChange={(v) => setItem(i, { targetWeight: v })} />
-                </div>
-              </div>
-            </Card>
-          );
-        })}
+        {draft.items.map((it, i) => (
+          <ItemEditor
+            key={`${it.exerciseId}-${i}`}
+            item={it}
+            exMap={exMap}
+            nextUp={sessions && it.rotate ? pickExerciseForItem(it, draft.id, sessions) : undefined}
+            onChange={(patch) => setItem(i, patch)}
+            onRemove={() => change((d) => ({ ...d, items: d.items.filter((_, k) => k !== i) }))}
+            onMove={(dir) => moveItem(i, dir)}
+            canMoveUp={i > 0}
+            canMoveDown={i < draft.items.length - 1}
+            onAddAlternative={() => setPicking({ mode: 'alt', index: i })}
+          />
+        ))}
 
-        <Button className="w-full" onClick={() => setPicking(true)}>
+        <Button className="w-full" onClick={() => setPicking({ mode: 'add' })}>
           + Add exercise
         </Button>
         <Button variant="primary" className="w-full" onClick={start} disabled={!!active || draft.items.length === 0}>
@@ -149,17 +116,166 @@ export default function TemplateEditor() {
         </Button>
       </div>
 
-      <ExercisePicker
-        open={picking}
-        onClose={() => setPicking(false)}
-        onPick={(ex) => {
-          change((d) => ({
-            ...d,
-            items: [...d.items, { exerciseId: ex.id, sets: 3, repsMin: 8, repsMax: 12, restSec: ex.defaultRestSec }],
-          }));
-          setPicking(false);
-        }}
-      />
+      <ExercisePicker open={picking !== null} onClose={() => setPicking(null)} onPick={onPick} />
     </>
+  );
+}
+
+function ItemEditor({
+  item: it,
+  exMap,
+  nextUp,
+  onChange,
+  onRemove,
+  onMove,
+  canMoveUp,
+  canMoveDown,
+  onAddAlternative,
+}: {
+  item: TemplateItem;
+  exMap: Map<string, Exercise> | undefined;
+  nextUp?: string;
+  onChange: (patch: Partial<TemplateItem>) => void;
+  onRemove: () => void;
+  onMove: (dir: number) => void;
+  canMoveUp: boolean;
+  canMoveDown: boolean;
+  onAddAlternative: () => void;
+}) {
+  const ex = exMap?.get(it.exerciseId);
+  const alts = it.alternatives ?? [];
+  const setsMin = it.setsMin ?? it.sets;
+  const name = (id: string) => exMap?.get(id)?.name ?? 'Unknown exercise';
+  const [open, setOpen] = useState(false);
+
+  return (
+    <Card className="space-y-3">
+      <div className="flex items-start gap-2">
+        <button className="flex-1 text-left" onClick={() => setOpen(!open)} aria-expanded={open}>
+          <div className="font-semibold">
+            {ex?.name ?? 'Unknown exercise'}
+            {alts.length > 0 && <span className="font-normal text-slate-400"> {it.rotate ? '↻' : 'or'} {alts.map(name).join(it.rotate ? ' ↻ ' : ' / ')}</span>}
+          </div>
+          <div className="mt-0.5 text-xs text-slate-400">{prescription(it)}</div>
+          <div className="mt-1 flex flex-wrap gap-1">
+            {ex?.primaryMuscles.map((m) => <MuscleChip key={m} muscle={m} />)}
+            {ex?.secondaryMuscles.map((m) => <MuscleChip key={m} muscle={m} kind="secondary" />)}
+          </div>
+          <div className="mt-1.5 text-xs text-emerald-400">{open ? '▾ Done editing' : '▸ Edit sets, reps, rest, alternatives'}</div>
+        </button>
+        <button className="px-1.5 text-slate-400 disabled:opacity-20" disabled={!canMoveUp} onClick={() => onMove(-1)} aria-label="Move up">
+          ▲
+        </button>
+        <button className="px-1.5 text-slate-400 disabled:opacity-20" disabled={!canMoveDown} onClick={() => onMove(1)} aria-label="Move down">
+          ▼
+        </button>
+        <button className="px-1.5 text-rose-400" onClick={onRemove} aria-label="Remove exercise">
+          ✕
+        </button>
+      </div>
+
+      {open && (
+      <>
+      <div className="grid grid-cols-2 gap-2">
+        <div>
+          <Label>Warm-up sets</Label>
+          <Stepper label="warm-up sets" value={it.warmupSets ?? 0} onChange={(v) => onChange({ warmupSets: Math.max(0, Math.round(v)) || undefined })} />
+        </div>
+        <div>
+          <Label>Rest · {formatDuration(it.restSec)}</Label>
+          <Stepper label="rest seconds" value={it.restSec} step={15} onChange={(v) => onChange({ restSec: Math.round(v) })} />
+        </div>
+        <div>
+          <Label>Sets min</Label>
+          <Stepper
+            label="minimum sets"
+            value={setsMin}
+            min={1}
+            onChange={(v) => {
+              const n = Math.max(1, Math.round(v));
+              onChange({ setsMin: n >= Math.max(it.sets, n) ? undefined : n, sets: Math.max(it.sets, n) });
+            }}
+          />
+        </div>
+        <div>
+          <Label>Sets max</Label>
+          <Stepper
+            label="maximum sets"
+            value={it.sets}
+            min={1}
+            onChange={(v) => {
+              const n = Math.max(1, Math.round(v));
+              const min = Math.min(setsMin, n);
+              onChange({ sets: n, setsMin: min < n ? min : undefined });
+            }}
+          />
+        </div>
+        {it.toFailure ? (
+          <div className="col-span-2 rounded-xl bg-slate-800/50 px-3 py-2.5 text-sm text-slate-300">Each set: as many reps as possible</div>
+        ) : (
+          <>
+            <div>
+              <Label>Reps min</Label>
+              <Stepper label="min reps" value={it.repsMin} min={1} onChange={(v) => onChange({ repsMin: Math.round(v), repsMax: Math.max(it.repsMax, Math.round(v)) })} />
+            </div>
+            <div>
+              <Label>Reps max</Label>
+              <Stepper label="max reps" value={it.repsMax} min={1} onChange={(v) => onChange({ repsMax: Math.round(v), repsMin: Math.min(it.repsMin, Math.round(v)) })} />
+            </div>
+          </>
+        )}
+        <label className="col-span-2 flex items-center gap-2 text-sm text-slate-300">
+          <input type="checkbox" className="h-4 w-4 accent-emerald-500" checked={!!it.toFailure} onChange={(e) => onChange({ toFailure: e.target.checked || undefined })} />
+          Max reps / to failure
+        </label>
+        <div className="col-span-2">
+          <Label>Start weight (used if no history yet)</Label>
+          <Stepper label="target weight" value={it.targetWeight ?? 0} step={2.5} onChange={(v) => onChange({ targetWeight: v })} />
+        </div>
+      </div>
+
+      <div className="space-y-2 border-t border-slate-800 pt-3">
+        <Label>Alternatives</Label>
+        {alts.length > 0 && (
+          <>
+            <ul className="flex flex-wrap gap-1.5">
+              {alts.map((id) => (
+                <li key={id} className="flex items-center gap-1 rounded-full bg-slate-800 py-1 pl-3 pr-1 text-sm">
+                  {name(id)}
+                  <button
+                    className="rounded-full px-1.5 text-slate-400"
+                    aria-label={`Remove ${name(id)}`}
+                    onClick={() => {
+                      const next = alts.filter((x) => x !== id);
+                      onChange({ alternatives: next.length ? next : undefined, rotate: next.length ? it.rotate : undefined });
+                    }}
+                  >
+                    ×
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <Segmented
+              value={it.rotate ? 'rotate' : 'choose'}
+              onChange={(v) => onChange({ rotate: v === 'rotate' || undefined })}
+              options={[
+                { value: 'choose', label: 'Pick in workout' },
+                { value: 'rotate', label: 'Rotate each time' },
+              ]}
+            />
+            <p className={cx('text-xs text-slate-500')}>
+              {it.rotate
+                ? `Alternates every time you do this workout.${nextUp ? ` Next: ${name(nextUp)}.` : ''}`
+                : `Starts with ${name(it.exerciseId)}; tap ⇄ Swap during the workout to switch.`}
+            </p>
+          </>
+        )}
+        <button className="text-sm text-emerald-400" onClick={onAddAlternative}>
+          + Add alternative
+        </button>
+      </div>
+      </>
+      )}
+    </Card>
   );
 }

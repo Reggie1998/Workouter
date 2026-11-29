@@ -5,6 +5,7 @@ import { exerciseHistory, round1, weeklyMuscleSeries, weeklySessionSeries, type 
 import { MUSCLES, type MuscleId } from '../../domain/muscles';
 import { statusFor, targetFor } from '../../domain/weeklyStats';
 import { formatDate, formatDuration, formatDurationShort, formatShortDate } from '../../domain/time';
+import { isWorkingSet } from '../../domain/types';
 import { Card, Empty, PageHeader, Segmented, cx, statusClasses } from '../../ui';
 import { TrendLine, WeeklyBars, type Point } from './charts';
 
@@ -66,7 +67,7 @@ function ExerciseTab() {
     const lastDone = new Map<string, number>();
     for (const s of sessions ?? [])
       for (const e of s.exercises)
-        if (e.sets.some((x) => x.done)) lastDone.set(e.exerciseId, Math.max(lastDone.get(e.exerciseId) ?? 0, s.startedAt));
+        if (e.sets.some(isWorkingSet)) lastDone.set(e.exerciseId, Math.max(lastDone.get(e.exerciseId) ?? 0, s.startedAt));
     return [...lastDone].sort((a, b) => b[1] - a[1]).map(([id]) => id);
   }, [sessions]);
 

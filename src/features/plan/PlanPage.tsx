@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { useActiveCycle, useDoneSessions, useExerciseMap, useExercises, useTemplates } from '../../hooks/useData';
 import { create, ensureCycle, save } from '../../db/repo';
+import { addPlan, PUSH_PULL_LOWER } from '../../db/plans';
 import { getNextCycleIndex } from '../../domain/cycle';
 import type { Cycle, WorkoutTemplate } from '../../domain/types';
 import { Button, Card, Empty, MuscleChip, PageHeader, Segmented, Sheet, TextInput, cx } from '../../ui';
@@ -71,7 +72,30 @@ function WorkoutsTab() {
       <Button variant="primary" className="w-full" onClick={newTemplate}>
         + New workout
       </Button>
+      <StarterPlanCard />
     </div>
+  );
+}
+
+function StarterPlanCard() {
+  const cycle = useActiveCycle();
+  const [added, setAdded] = useState(false);
+  const plan = PUSH_PULL_LOWER;
+  const add = async () => {
+    const hasCycle = (cycle?.templateIds.length ?? 0) > 0;
+    const replaceCycle = hasCycle && confirm(`Also replace your cycle with ${plan.templates.map((t) => t.name).join(' → ')}?`);
+    await addPlan(plan, { replaceCycle });
+    setAdded(true);
+  };
+  return (
+    <Card className="!bg-slate-900/50">
+      <div className="text-xs uppercase tracking-wide text-slate-500">Starter plan</div>
+      <div className="mt-1 font-semibold">{plan.name}</div>
+      <p className="mt-0.5 text-xs text-slate-400">{plan.description}</p>
+      <Button className="mt-3 w-full" onClick={add} disabled={added}>
+        {added ? 'Added ✓' : `Add ${plan.templates.length} workouts`}
+      </Button>
+    </Card>
   );
 }
 

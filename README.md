@@ -2,7 +2,8 @@
 
 A personal workout planner and tracker. It's a mobile-first PWA that works offline and keeps its data on the device.
 
-- **Plan**: build workouts from exercises with sets, rep ranges and rest times, then put them in a **cycle** (A → B → C → A …). Workouts are not tied to weekdays.
+- **Plan**: build workouts from exercises with sets, rep ranges and rest times, then put them in a **cycle** (A → B → C → A …). Workouts are not tied to weekdays. Each exercise slot can have **warm-up sets** (not counted in stats), a **set range** (e.g. 1–3), **max reps / to failure**, and **alternatives**, either picked during the workout ("dips or machine press") or **rotated** each time ("pushdown, then overhead extension next Push day").
+- **Default plan**: Push / Pull / Lower body ([src/db/plans.ts](src/db/plans.ts)) is installed on first launch. It can also be added from Plan → Workouts.
 - **Train**: a live workout clock, per-set weight/reps logging pre-filled from last time, and a rest countdown that starts automatically when you tick a set (±15s, skip, beep and vibration). The screen stays awake, and a reload or crash loses nothing.
 - **Week**: how often each muscle was trained this week. Primary = 1×, secondary = 0.5×, counted once per workout. 🔴 not trained · 🟡 some work · 🟢 target reached (default 2×/week, configurable per muscle).
 - **Analyze**: per-exercise est. 1RM, top weight and volume over time with PR markers and a progressing/plateau/declining trend, a weekly muscle-frequency heatmap, and workouts per week and their duration.

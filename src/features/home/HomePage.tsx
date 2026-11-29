@@ -11,6 +11,8 @@ import {
 import { useNow } from '../../hooks/useNow';
 import { startSession } from '../../db/repo';
 import { getNextCycleIndex } from '../../domain/cycle';
+import { pickExerciseForItem } from '../../domain/sessionBuilder';
+import { prescription } from '../../domain/format';
 import { formatDate, formatDuration, weekRange } from '../../domain/time';
 import { sessionElapsedSec } from '../../domain/timer';
 import { muscleStats } from '../../domain/weeklyStats';
@@ -96,14 +98,21 @@ export default function HomePage() {
             <>
               <div className="mt-1 text-2xl font-bold">{next.name}</div>
               <ul className="mt-2 space-y-0.5 text-sm text-slate-300">
-                {next.items.map((it, i) => (
-                  <li key={i} className="flex justify-between">
-                    <span>{exMap?.get(it.exerciseId)?.name}</span>
-                    <span className="text-slate-500">
-                      {it.sets}×{it.repsMin === it.repsMax ? it.repsMin : `${it.repsMin}–${it.repsMax}`}
-                    </span>
-                  </li>
-                ))}
+                {next.items.map((it, i) => {
+                  // Show what you'll actually do today: rotating slots resolve to this time's pick.
+                  const today = pickExerciseForItem(it, next.id, sessions ?? []);
+                  const others = it.rotate ? [] : (it.alternatives ?? []);
+                  return (
+                    <li key={i} className="flex justify-between gap-3">
+                      <span>
+                        {exMap?.get(today)?.name}
+                        {it.rotate && <span className="text-sky-300" title="Rotates each time"> ↻</span>}
+                        {others.length > 0 && <span className="text-slate-500"> / {others.map((id) => exMap?.get(id)?.name).join(' / ')}</span>}
+                      </span>
+                      <span className="shrink-0 text-slate-500">{prescription(it)}</span>
+                    </li>
+                  );
+                })}
               </ul>
               <Button variant="primary" className="mt-4 w-full !py-3.5 text-base" onClick={() => start(next, nextIdx)}>
                 ▶ Start {next.name}
