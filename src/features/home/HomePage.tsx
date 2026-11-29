@@ -18,7 +18,7 @@ import { sessionElapsedSec } from '../../domain/timer';
 import { muscleStats } from '../../domain/weeklyStats';
 import type { WorkoutTemplate } from '../../domain/types';
 import { Button, Card, Empty, PageHeader, Sheet } from '../../ui';
-import { MuscleStrip } from '../week/MuscleGrid';
+import { BodyMap } from '../week/BodyMap';
 
 export default function HomePage() {
   const active = useActiveSession();
@@ -141,7 +141,7 @@ export default function HomePage() {
               {stats.filter((s) => s.status === 'green').length}/{stats.length} on target ›
             </span>
           </div>
-          <MuscleStrip stats={stats} />
+          <BodyMap stats={stats} className="mx-auto h-52 max-w-[260px]" />
         </Card>
       </Link>
 

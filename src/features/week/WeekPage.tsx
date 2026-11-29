@@ -3,11 +3,15 @@ import { Link } from 'react-router';
 import { useDoneSessions, useExerciseMap, useSettingsValue } from '../../hooks/useData';
 import { formatDate, formatDuration, formatDurationShort, formatWeekLabel, inRange, weekRange } from '../../domain/time';
 import { muscleStats } from '../../domain/weeklyStats';
-import { Card, Empty, PageHeader } from '../../ui';
+import { Card, Empty, PageHeader, Segmented } from '../../ui';
+import type { MuscleId } from '../../domain/muscles';
+import { BodyMap, MuscleDetail } from './BodyMap';
 import { Legend, MuscleGrid } from './MuscleGrid';
 
 export default function WeekPage() {
   const [offset, setOffset] = useState(0);
+  const [view, setView] = useState<'body' | 'list'>('body');
+  const [selected, setSelected] = useState<MuscleId | null>(null);
   const sessions = useDoneSessions();
   const exMap = useExerciseMap();
   const settings = useSettingsValue();
@@ -64,7 +68,26 @@ export default function WeekPage() {
           .
         </p>
       </div>
-      <MuscleGrid stats={stats} />
+      <Segmented
+        value={view}
+        onChange={setView}
+        options={[
+          { value: 'body', label: 'Body' },
+          { value: 'list', label: 'List' },
+        ]}
+      />
+      <div className="mt-3">
+        {view === 'body' ? (
+          <Card className="!px-2">
+            <BodyMap stats={stats} selected={selected} onSelect={(m) => setSelected(selected === m ? null : m)} />
+            <div className="mt-3 px-2">
+              <MuscleDetail stat={stats.find((s) => s.muscle === selected)} />
+            </div>
+          </Card>
+        ) : (
+          <MuscleGrid stats={stats} />
+        )}
+      </div>
 
       <h2 className="mb-2 mt-6 font-semibold">Workouts</h2>
       {weekSessions.length === 0 ? (

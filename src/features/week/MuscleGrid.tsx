@@ -1,4 +1,4 @@
-import { muscleLabel, musclesInRegion, REGIONS, type MuscleId } from '../../domain/muscles';
+import { musclesInRegion, REGIONS, type MuscleId } from '../../domain/muscles';
 import type { MuscleStat } from '../../domain/weeklyStats';
 import { cx, statusClasses, statusDot } from '../../ui';
 
@@ -32,19 +32,6 @@ export function MuscleGrid({ stats }: { stats: MuscleStat[] }) {
             })}
           </div>
         </div>
-      ))}
-    </div>
-  );
-}
-
-/** Compact one-line strip of status dots (used on Home). */
-export function MuscleStrip({ stats }: { stats: MuscleStat[] }) {
-  return (
-    <div className="flex flex-wrap gap-1.5">
-      {stats.map((s) => (
-        <span key={s.muscle} className={cx('rounded-full px-2 py-0.5 text-[11px] ring-1', statusClasses[s.status])}>
-          {muscleLabel(s.muscle)}
-        </span>
       ))}
     </div>
   );
