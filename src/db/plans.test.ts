@@ -3,7 +3,8 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from './schema';
 import { ensureDefaultPlan, PUSH_PULL_LOWER, resolvePlanItems } from './plans';
 import { ensureSeeded, seedExercises, seedId } from './seed';
-import { create, finishSession, getActiveCycle, listTemplates, save, startSession } from './repo';
+import { create, discardSession, finishSession, getActiveCycle, getActiveSession, listDoneSessions, listTemplates, remove, save, startSession } from './repo';
+import { getNextTemplateId } from '../domain/cycle';
 import type { Exercise, WorkoutTemplate } from '../domain/types';
 
 beforeEach(async () => {
@@ -60,6 +61,35 @@ describe('starter plan', () => {
     expect(s.exercises[0]).toMatchObject({ exerciseId: seedId('Pull-up'), toFailure: true });
     expect(s.exercises[4]).toMatchObject({ exerciseId: seedId('Wrist Curl'), setsMin: 1 });
     expect(s.exercises[4].sets).toHaveLength(3);
+  });
+});
+
+describe('deleting a test workout', () => {
+  it('leaves no trace: weights, cycle position and rotation go back to before', async () => {
+    await ensureSeeded();
+    await ensureDefaultPlan();
+    const push = (await listTemplates()).find((t) => t.name === 'Push')!;
+    const cycle = (await getActiveCycle())!;
+
+    const test = await startSession({ template: push, cycleId: cycle.id, cycleIndex: 0 });
+    for (const e of test.exercises) e.sets = e.sets.map((x) => ({ ...x, weight: 999, done: true }));
+    const finished = await finishSession(test);
+    await remove('sessions', finished.id);
+
+    expect(await listDoneSessions()).toEqual([]);
+    expect(getNextTemplateId(cycle, await db.sessions.toArray())).toBe(push.id);
+    const again = await startSession({ template: push });
+    expect(again.exercises[0].sets.every((s) => s.weight !== 999)).toBe(true);
+    expect(again.exercises[3].exerciseId).toBe(seedId('Triceps Pushdown'));
+  });
+
+  it('discarding mid-workout saves nothing', async () => {
+    await ensureSeeded();
+    await ensureDefaultPlan();
+    const push = (await listTemplates()).find((t) => t.name === 'Push')!;
+    await discardSession(await startSession({ template: push }));
+    expect(await getActiveSession()).toBeNull();
+    expect(await listDoneSessions()).toEqual([]);
   });
 });
 

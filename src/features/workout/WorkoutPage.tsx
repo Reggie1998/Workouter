@@ -7,11 +7,12 @@ import { discardSession, finishSession } from '../../db/repo';
 import { activeRest, closeRests, sessionElapsedSec, totalRestSec } from '../../domain/timer';
 import { formatDuration } from '../../domain/time';
 import { lastPerformance } from '../../domain/progress';
+import { prescription } from '../../domain/format';
 import { isWorkingSet, type Session, type SessionExercise } from '../../domain/types';
-import { prefillSets, swapExercise } from '../../domain/sessionBuilder';
-import { Button, Empty, PageHeader } from '../../ui';
+import { lastWarmups, nextOpenSet, prefillSets, swapExercise } from '../../domain/sessionBuilder';
+import { Button, Card, Empty, PageHeader, Sheet, cx } from '../../ui';
 import { ExercisePicker } from '../plan/ExercisePicker';
-import { ExerciseLogCard } from './ExerciseLogCard';
+import { FocusedExercise } from './FocusedExercise';
 import { RestBar } from './RestBar';
 import { unlockAudio } from './alerts';
 import { useSessionEditor } from './useSessionEditor';
@@ -35,6 +36,18 @@ function startRest(s: Session, sec: number, now = Date.now()): Session {
   return { ...s, rests: [...closeRests(s.rests, now), { startedAt: now, plannedEndAt: now + sec * 1000 }] };
 }
 
+function seSummary(se: SessionExercise) {
+  const working = se.sets.filter((s) => !s.warmup);
+  return prescription({
+    sets: working.length,
+    setsMin: se.setsMin,
+    warmupSets: se.sets.length - working.length,
+    repsMin: se.repsMin ?? working[0]?.reps,
+    repsMax: se.repsMax ?? working[0]?.reps,
+    toFailure: se.toFailure,
+  });
+}
+
 function ActiveWorkout({ sessionId }: { sessionId: string }) {
   const { session, update } = useSessionEditor(sessionId);
   const exMap = useExerciseMap();
@@ -43,29 +56,63 @@ function ActiveWorkout({ sessionId }: { sessionId: string }) {
   const navigate = useNavigate();
   const now = useNow(250);
   const [picking, setPicking] = useState(false);
+  const [overview, setOverview] = useState(false);
+  /** Exercise the user jumped to; null = automatically the first unfinished one. */
+  const [focus, setFocus] = useState<number | null>(null);
+  /** Set the user tapped to review/correct; null = the next unfinished set. */
+  const [selSet, setSelSet] = useState<number | null>(null);
   useWakeLock(true);
 
-  const lastByExercise = useMemo(() => {
-    const m = new Map<string, ReturnType<typeof lastPerformance>>();
+  const exKey = session?.exercises.map((e) => e.exerciseId).join();
+  const history = useMemo(() => {
+    const m = new Map<string, { working?: ReturnType<typeof lastPerformance>; warm?: ReturnType<typeof lastWarmups> }>();
     if (!session || !done) return m;
-    for (const se of session.exercises) if (!m.has(se.exerciseId)) m.set(se.exerciseId, lastPerformance(se.exerciseId, done, session.id));
+    for (const se of session.exercises)
+      if (!m.has(se.exerciseId))
+        m.set(se.exerciseId, { working: lastPerformance(se.exerciseId, done, session.id), warm: lastWarmups(se.exerciseId, done) });
     return m;
     // Only recompute when the exercise list changes, not on every keystroke.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session?.exercises.map((e) => e.exerciseId).join(), done]);
+  }, [exKey, done]);
 
   if (!session) return null;
   const rest = activeRest(session);
   const unit = settings.weightUnit;
   const weightStep = unit === 'kg' ? 2.5 : 5;
+  const exercises = session.exercises;
   // Header counts working sets only (warm-ups are logged but not counted).
-  const doneSets = session.exercises.reduce((a, e) => a + e.sets.filter(isWorkingSet).length, 0);
-  const totalSets = session.exercises.reduce((a, e) => a + e.sets.filter((s) => !s.warmup).length, 0);
+  const doneSets = exercises.reduce((a, e) => a + e.sets.filter(isWorkingSet).length, 0);
+  const totalSets = exercises.reduce((a, e) => a + e.sets.filter((s) => !s.warmup).length, 0);
 
-  const setExercise = (i: number, se: SessionExercise) =>
-    update((s) => ({ ...s, exercises: s.exercises.map((x, k) => (k === i ? se : x)) }));
+  const firstOpen = exercises.findIndex((e) => nextOpenSet(e) >= 0);
+  const exIdx = focus !== null && focus < exercises.length ? focus : firstOpen;
+  const se = exIdx >= 0 ? exercises[exIdx] : undefined;
+  const setIdx = se ? (selSet !== null && selSet < se.sets.length ? selSet : nextOpenSet(se)) : -1;
+  // Next unfinished exercise after the current one (wrapping around).
+  const upNextIdx = exercises
+    .map((_, k) => (exIdx + 1 + k) % exercises.length)
+    .find((k) => k !== exIdx && nextOpenSet(exercises[k]) >= 0);
 
-  const move = (i: number, dir: -1 | 1) =>
+  const jump = (i: number | null) => {
+    setFocus(i);
+    setSelSet(null);
+  };
+  const setExercise = (i: number, next: SessionExercise) =>
+    update((s) => ({ ...s, exercises: s.exercises.map((x, k) => (k === i ? next : x)) }));
+
+  const complete = (i: number) => {
+    if (!se) return;
+    unlockAudio();
+    const full = se.restSec || exMap?.get(se.exerciseId)?.defaultRestSec || 90;
+    const sec = se.sets[i]?.warmup ? Math.min(full, 90) : full; // shorter break after a warm-up
+    const next = { ...se, sets: se.sets.map((s, k) => (k === i ? { ...s, done: true, completedAt: Date.now() } : s)) };
+    const idx = exIdx;
+    update((s) => startRest({ ...s, exercises: s.exercises.map((x, k) => (k === idx ? next : x)) }, sec));
+    setSelSet(null);
+    if (nextOpenSet(next) < 0) setFocus(null); // exercise finished → next unfinished one
+  };
+
+  const move = (i: number, dir: -1 | 1) => {
     update((s) => {
       const ex = [...s.exercises];
       const j = i + dir;
@@ -73,15 +120,15 @@ function ActiveWorkout({ sessionId }: { sessionId: string }) {
       [ex[i], ex[j]] = [ex[j], ex[i]];
       return { ...s, exercises: ex };
     });
+    jump(null);
+  };
 
   const finish = async () => {
     if (doneSets === 0 && !confirm('No working sets completed. Finish anyway?')) return;
     // Keep only completed sets in the record.
     const cleaned: Session = {
       ...session,
-      exercises: session.exercises
-        .map((e) => ({ ...e, sets: e.sets.filter((s) => s.done) }))
-        .filter((e) => e.sets.length > 0),
+      exercises: session.exercises.map((e) => ({ ...e, sets: e.sets.filter((s) => s.done) })).filter((e) => e.sets.length > 0),
     };
     const saved = await finishSession(cleaned);
     navigate(`/workout/summary/${saved.id}`, { replace: true });
@@ -104,50 +151,89 @@ function ActiveWorkout({ sessionId }: { sessionId: string }) {
         }
       />
 
-      <div className="mb-4 grid grid-cols-3 gap-2 text-center">
+      <div className="mb-3 grid grid-cols-3 gap-2 text-center">
         <Stat label="Workout" value={formatDuration(sessionElapsedSec(session, now))} big />
         <Stat label="Rested" value={formatDuration(totalRestSec(session.rests, now))} />
         <Stat label="Sets" value={`${doneSets}/${totalSets}`} />
       </div>
 
-      <div className="space-y-3">
-        {session.exercises.length === 0 && <Empty>Add an exercise to get going.</Empty>}
-        {session.exercises.map((se, i) => (
-          <ExerciseLogCard
-            key={`${se.exerciseId}-${i}`}
-            se={se}
-            exercise={exMap?.get(se.exerciseId)}
-            exMap={exMap}
-            last={lastByExercise.get(se.exerciseId)}
-            unit={unit}
-            weightStep={weightStep}
-            onChange={(next) => setExercise(i, next)}
-            onSetDone={(setIdx) => {
-              unlockAudio();
-              const full = se.restSec || exMap?.get(se.exerciseId)?.defaultRestSec || 90;
-              // Shorter break after a warm-up set.
-              const sec = se.sets[setIdx]?.warmup ? Math.min(full, 90) : full;
-              update((s) => startRest(s, sec));
-            }}
-            onSwap={(id) => setExercise(i, swapExercise(se, id, done ?? [], weightStep))}
-            onRemove={() => {
-              if (se.sets.some((s) => s.done) && !confirm('Remove this exercise and its logged sets?')) return;
-              update((s) => ({ ...s, exercises: s.exercises.filter((_, k) => k !== i) }));
-            }}
-            onMove={(d) => move(i, d)}
-            canMoveUp={i > 0}
-            canMoveDown={i < session.exercises.length - 1}
-          />
-        ))}
-        <Button className="w-full" onClick={() => setPicking(true)}>
-          + Add exercise
-        </Button>
-        <Button variant="ghost" className="w-full text-rose-400" onClick={discard}>
-          Discard workout
-        </Button>
-        {/* room so the pinned rest bar never covers the last controls */}
-        <div className="h-24" />
-      </div>
+      {exercises.length === 0 ? (
+        <Empty>
+          Add an exercise to get going.
+          <Button className="mt-3 w-full" onClick={() => setPicking(true)}>
+            + Add exercise
+          </Button>
+        </Empty>
+      ) : (
+        <div className="space-y-3">
+          {/* Exercise navigator */}
+          <div className="flex items-center gap-2">
+            <button
+              className="rounded-xl bg-slate-900 px-3 py-2 text-lg text-slate-300 ring-1 ring-slate-800 disabled:opacity-30"
+              disabled={exIdx <= 0}
+              onClick={() => jump(exIdx - 1)}
+              aria-label="Previous exercise"
+            >
+              ‹
+            </button>
+            <button className="flex-1 rounded-xl bg-slate-900 py-2 text-sm text-slate-300 ring-1 ring-slate-800" onClick={() => setOverview(true)}>
+              {se ? `Exercise ${exIdx + 1} of ${exercises.length}` : 'All exercises'} · <span className="text-emerald-400">list</span>
+            </button>
+            <button
+              className="rounded-xl bg-slate-900 px-3 py-2 text-lg text-slate-300 ring-1 ring-slate-800 disabled:opacity-30"
+              disabled={exIdx < 0 || exIdx >= exercises.length - 1}
+              onClick={() => jump(exIdx + 1)}
+              aria-label="Next exercise"
+            >
+              ›
+            </button>
+          </div>
+
+          {se ? (
+            <FocusedExercise
+              key={`${exIdx}-${se.exerciseId}`}
+              se={se}
+              exercise={exMap?.get(se.exerciseId)}
+              exMap={exMap}
+              setIndex={setIdx}
+              onSelectSet={setSelSet}
+              lastWorking={history.get(se.exerciseId)?.working?.sets}
+              lastWarmup={history.get(se.exerciseId)?.warm}
+              unit={unit}
+              weightStep={weightStep}
+              onChange={(next) => setExercise(exIdx, next)}
+              onComplete={complete}
+              onSwap={(id) => setExercise(exIdx, swapExercise(se, id, done ?? [], weightStep))}
+              onNextExercise={(dropRemaining) => {
+                if (dropRemaining) setExercise(exIdx, { ...se, sets: se.sets.filter((s) => s.done) });
+                jump(upNextIdx ?? null);
+              }}
+              hasNextExercise={upNextIdx !== undefined}
+            />
+          ) : (
+            <Card className="space-y-3 py-6 text-center">
+              <div className="text-2xl">🎉</div>
+              <div className="text-lg font-bold">All sets done</div>
+              <p className="text-sm text-slate-400">Add more, or finish to save the workout.</p>
+              <Button variant="primary" className="w-full !py-4 text-base" onClick={finish}>
+                Finish workout
+              </Button>
+            </Card>
+          )}
+
+          {se && upNextIdx !== undefined && (
+            <button onClick={() => jump(upNextIdx)} className="flex w-full items-center justify-between rounded-2xl bg-slate-900/60 px-4 py-3 text-left ring-1 ring-slate-800">
+              <div>
+                <div className="text-[11px] uppercase tracking-wide text-slate-500">Up next</div>
+                <div className="font-medium">{exMap?.get(exercises[upNextIdx].exerciseId)?.name}</div>
+              </div>
+              <span className="text-sm text-slate-400">{seSummary(exercises[upNextIdx])} ›</span>
+            </button>
+          )}
+          {/* room so the pinned rest bar never covers the controls */}
+          <div className="h-24" />
+        </div>
+      )}
 
       {/* Rest timer, pinned above the tab bar */}
       <div className="fixed inset-x-0 bottom-[calc(3.5rem+env(safe-area-inset-bottom))] z-30 mx-auto max-w-lg px-3 pb-2">
@@ -168,16 +254,73 @@ function ActiveWorkout({ sessionId }: { sessionId: string }) {
         />
       </div>
 
+      <Sheet open={overview} onClose={() => setOverview(false)} title="Exercises">
+        <ul className="space-y-2">
+          {exercises.map((e, i) => {
+            const working = e.sets.filter((s) => !s.warmup);
+            const d = working.filter((s) => s.done).length;
+            const complete = e.sets.length > 0 && e.sets.every((s) => s.done);
+            return (
+              <li key={`${e.exerciseId}-${i}`} className={cx('flex items-center gap-2 rounded-xl p-2 ring-1', i === exIdx ? 'bg-slate-800 ring-emerald-500/60' : 'ring-slate-800')}>
+                <button
+                  className="flex-1 text-left"
+                  onClick={() => {
+                    jump(i);
+                    setOverview(false);
+                  }}
+                >
+                  <div className={cx('font-medium', complete && 'text-emerald-400')}>
+                    {complete && '✓ '}
+                    {exMap?.get(e.exerciseId)?.name}
+                  </div>
+                  <div className="text-xs text-slate-400">
+                    {d}/{working.length} sets · {seSummary(e)}
+                  </div>
+                </button>
+                <button className="px-1.5 text-slate-400 disabled:opacity-20" disabled={i === 0} onClick={() => move(i, -1)} aria-label="Move up">
+                  ▲
+                </button>
+                <button className="px-1.5 text-slate-400 disabled:opacity-20" disabled={i === exercises.length - 1} onClick={() => move(i, 1)} aria-label="Move down">
+                  ▼
+                </button>
+                <button
+                  className="px-1.5 text-rose-400"
+                  aria-label="Remove exercise"
+                  onClick={() => {
+                    if (e.sets.some((s) => s.done) && !confirm('Remove this exercise and its logged sets?')) return;
+                    update((s) => ({ ...s, exercises: s.exercises.filter((_, k) => k !== i) }));
+                    jump(null);
+                  }}
+                >
+                  ✕
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+        <Button
+          className="mt-3 w-full"
+          onClick={() => {
+            setOverview(false);
+            setPicking(true);
+          }}
+        >
+          + Add exercise
+        </Button>
+        <Button variant="ghost" className="mt-1 w-full text-rose-400" onClick={discard}>
+          Discard workout
+        </Button>
+      </Sheet>
+
       <ExercisePicker
         open={picking}
         onClose={() => setPicking(false)}
         onPick={(ex) => {
           const last = done ? lastPerformance(ex.id, done) : undefined;
           const sets = prefillSets(ex.id, { sets: last?.sets.length ?? 3, repsMax: 10 }, done ?? [], weightStep);
-          update((s) => ({
-            ...s,
-            exercises: [...s.exercises, { exerciseId: ex.id, restSec: ex.defaultRestSec, sets }],
-          }));
+          const newIdx = exercises.length;
+          update((s) => ({ ...s, exercises: [...s.exercises, { exerciseId: ex.id, restSec: ex.defaultRestSec, sets }] }));
+          jump(newIdx);
           setPicking(false);
         }}
       />

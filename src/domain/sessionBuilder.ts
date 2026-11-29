@@ -23,7 +23,7 @@ export function pickExerciseForItem(item: TemplateItem, templateId: string | und
   return options[(options.indexOf(used) + 1) % options.length];
 }
 
-function lastWarmups(exerciseId: string, sessions: Session[]): SetLog[] | undefined {
+export function lastWarmups(exerciseId: string, sessions: Session[]): SetLog[] | undefined {
   const s = sessions
     .filter((x) => x.status === 'done' && !x.deletedAt)
     .sort((a, b) => b.startedAt - a.startedAt)
@@ -99,4 +99,24 @@ export function swapExercise(se: SessionExercise, exerciseId: string, sessions: 
     weightStep,
   );
   return { ...se, exerciseId, sets: [...done, ...fresh] };
+}
+
+/**
+ * Change one set's weight. Later, unfinished working sets follow it (they can still be
+ * adjusted individually afterwards). Warm-ups never drive or follow working sets.
+ */
+export function setWeight(se: SessionExercise, index: number, weight: number): SessionExercise {
+  const target = se.sets[index];
+  if (!target) return se;
+  return {
+    ...se,
+    sets: se.sets.map((s, k) =>
+      k === index ? { ...s, weight } : k > index && !target.warmup && !s.warmup && !s.done ? { ...s, weight } : s,
+    ),
+  };
+}
+
+/** Index of the next set to do, or -1 when every set is done. */
+export function nextOpenSet(se: SessionExercise): number {
+  return se.sets.findIndex((s) => !s.done);
 }

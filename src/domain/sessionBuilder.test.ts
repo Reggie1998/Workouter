@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildSessionExercise, pickExerciseForItem, prefillSets, swapExercise } from './sessionBuilder';
+import { buildSessionExercise, nextOpenSet, pickExerciseForItem, prefillSets, setWeight, swapExercise } from './sessionBuilder';
 import { muscleStats } from './weeklyStats';
 import { sessionVolume } from './progress';
 import { DEFAULT_SETTINGS, type TemplateItem } from './types';
@@ -90,5 +90,34 @@ describe('buildSessionExercise / swap / format', () => {
     expect(prescription({ sets: 3, warmupSets: 1, repsMin: 3, repsMax: 8 })).toBe('1W + 3×3–8');
     expect(prescription({ sets: 3, repsMin: 3, repsMax: 10, toFailure: true })).toBe('3×max');
     expect(prescription({ sets: 3, setsMin: 1, repsMin: 10, repsMax: 15 })).toBe('1–3×10–15');
+  });
+});
+
+describe('setWeight (carry forward)', () => {
+  const se = {
+    exerciseId: 'bench',
+    restSec: 120,
+    sets: [
+      { weight: 40, reps: 8, done: true, warmup: true },
+      { weight: 80, reps: 6, done: true },
+      { weight: 80, reps: 6, done: false },
+      { weight: 77.5, reps: 6, done: false },
+    ],
+  };
+
+  it('later unfinished working sets follow; done sets and warm-ups do not', () => {
+    const fresh = { ...se, sets: se.sets.map((s, i) => (i === 1 ? { ...s, done: false } : s)) };
+    expect(setWeight(fresh, 1, 82.5).sets.map((s) => s.weight)).toEqual([40, 82.5, 82.5, 82.5]);
+    // Editing a later set only affects sets after it
+    expect(setWeight(se, 2, 75).sets.map((s) => s.weight)).toEqual([40, 80, 75, 75]);
+    // Changing a warm-up never touches working sets
+    expect(setWeight(se, 0, 50).sets.map((s) => s.weight)).toEqual([50, 80, 80, 77.5]);
+    // Each set stays individually adjustable afterwards
+    expect(setWeight(setWeight(fresh, 1, 82.5), 3, 80).sets.map((s) => s.weight)).toEqual([40, 82.5, 82.5, 80]);
+  });
+
+  it('nextOpenSet finds the first unfinished set', () => {
+    expect(nextOpenSet(se)).toBe(2);
+    expect(nextOpenSet({ ...se, sets: se.sets.map((s) => ({ ...s, done: true })) })).toBe(-1);
   });
 });

@@ -86,6 +86,7 @@ export function Stepper({
   min = 0,
   label,
   className,
+  size = 'md',
 }: {
   value: number;
   onChange: (v: number) => void;
@@ -93,19 +94,22 @@ export function Stepper({
   min?: number;
   label?: string;
   className?: string;
+  /** `lg`: big thumb-sized controls for the live workout. */
+  size?: 'md' | 'lg';
 }) {
   const set = (v: number) => onChange(Math.max(min, Math.round(v * 100) / 100));
+  const btn = size === 'lg' ? 'px-5 py-4 text-3xl' : 'px-3 py-2 text-lg';
   // Keep raw text while editing so "62." or "" don't get clobbered mid-typing.
   const [text, setText] = useState<string | null>(null);
   return (
     <div className={cx('flex items-center rounded-xl bg-slate-800', className)}>
-      <button type="button" className="px-3 py-2 text-lg text-slate-400 active:text-white" onClick={() => set(value - step)} aria-label={`Decrease ${label ?? ''}`}>
+      <button type="button" className={cx(btn, 'text-slate-400 active:text-white')} onClick={() => set(value - step)} aria-label={`Decrease ${label ?? ''}`}>
         −
       </button>
       <input
         inputMode="decimal"
         aria-label={label}
-        className="w-full min-w-0 bg-transparent text-center text-base font-semibold tabular-nums outline-none"
+        className={cx('w-full min-w-0 bg-transparent text-center font-semibold tabular-nums outline-none', size === 'lg' ? 'text-4xl' : 'text-base')}
         value={text ?? (Number.isFinite(value) ? String(value) : '')}
         onChange={(e) => {
           setText(e.target.value);
@@ -118,7 +122,7 @@ export function Stepper({
         }}
         onBlur={() => setText(null)}
       />
-      <button type="button" className="px-3 py-2 text-lg text-slate-400 active:text-white" onClick={() => set(value + step)} aria-label={`Increase ${label ?? ''}`}>
+      <button type="button" className={cx(btn, 'text-slate-400 active:text-white')} onClick={() => set(value + step)} aria-label={`Increase ${label ?? ''}`}>
         +
       </button>
     </div>
