@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { Exercise, SessionExercise, SetLog } from '../../domain/types';
+import { isClosedSet, type Exercise, type SessionExercise, type SetLog } from '../../domain/types';
 import { repsLabel } from '../../domain/format';
 import { round1 } from '../../domain/progress';
 import { setWeight } from '../../domain/sessionBuilder';
@@ -20,6 +20,7 @@ export function FocusedExercise({
   weightStep,
   onChange,
   onComplete,
+  onSkip,
   onSwap,
   onNextExercise,
   hasNextExercise,
@@ -37,6 +38,8 @@ export function FocusedExercise({
   weightStep: number;
   onChange: (se: SessionExercise) => void;
   onComplete: (setIndex: number) => void;
+  /** Pass over a set without logging it. */
+  onSkip: (setIndex: number) => void;
   onSwap?: (exerciseId: string) => void;
   /** Leave this exercise (dropping its unfinished sets) and go to the next. */
   onNextExercise: (dropRemaining: boolean) => void;
@@ -45,7 +48,7 @@ export function FocusedExercise({
   const [swapping, setSwapping] = useState(false);
   const working = se.sets.filter((s) => !s.warmup);
   const doneWorking = working.filter((s) => s.done).length;
-  const allDone = se.sets.length > 0 && se.sets.every((s) => s.done);
+  const allDone = se.sets.length > 0 && se.sets.every(isClosedSet);
   const idx = setIndex >= 0 ? setIndex : allDone ? -1 : 0;
   const set = idx >= 0 ? se.sets[idx] : undefined;
 
@@ -107,10 +110,16 @@ export function FocusedExercise({
             <button
               key={i}
               onClick={() => onSelectSet(i)}
-              aria-label={`${s.warmup ? 'Warm-up set' : `Set ${label}`}${s.done ? ', done' : ''}`}
+              aria-label={`${s.warmup ? 'Warm-up set' : `Set ${label}`}${s.done ? ', done' : s.skipped ? ', skipped' : ''}`}
               className={cx(
                 'h-9 min-w-9 rounded-full px-2 text-sm font-semibold ring-2 transition',
-                s.done ? (s.warmup ? 'bg-amber-400 text-slate-950' : 'bg-emerald-500 text-slate-950') : 'bg-slate-800 text-slate-400',
+                s.done
+                  ? s.warmup
+                    ? 'bg-amber-400 text-slate-950'
+                    : 'bg-emerald-500 text-slate-950'
+                  : s.skipped
+                    ? 'bg-slate-900 text-slate-600 line-through'
+                    : 'bg-slate-800 text-slate-400',
                 i === idx ? 'ring-white' : 'ring-transparent',
               )}
             >
@@ -133,6 +142,7 @@ export function FocusedExercise({
               {set.warmup ? `Warm-up${warmPos > 1 ? ` ${warmPos}` : ''}` : `Set ${workingPos} of ${working.length}`}
               {optional && <span className="ml-1 text-slate-500">(optional)</span>}
               {set.done && <span className="ml-1 text-emerald-400">· done</span>}
+              {set.skipped && <span className="ml-1 text-slate-500">· skipped</span>}
             </div>
             <div className="text-sm text-slate-400">{set.warmup ? 'not counted' : target}</div>
           </div>
@@ -175,16 +185,34 @@ export function FocusedExercise({
                 {allDone ? 'Close' : 'Back to current set'}
               </button>
             </div>
+          ) : set.skipped ? (
+            <div className="grid grid-cols-2 gap-2">
+              <button className="rounded-2xl bg-slate-800 py-4 text-sm text-slate-300" onClick={() => patchSet({ skipped: undefined })}>
+                Unskip
+              </button>
+              <button className="rounded-2xl bg-slate-700 py-4 text-sm font-semibold" onClick={() => onSelectSet(null)}>
+                {allDone ? 'Close' : 'Back to current set'}
+              </button>
+            </div>
           ) : (
-            <button
-              onClick={() => onComplete(idx)}
-              className={cx(
-                'w-full rounded-2xl py-5 text-lg font-bold transition active:scale-[0.98]',
-                set.warmup ? 'bg-amber-400 text-slate-950' : 'bg-emerald-500 text-slate-950',
-              )}
-            >
-              ✓ Complete {set.warmup ? 'warm-up' : 'set'}
-            </button>
+            <div className="flex gap-2">
+              <button
+                onClick={() => onComplete(idx)}
+                className={cx(
+                  'flex-1 rounded-2xl py-5 text-lg font-bold transition active:scale-[0.98]',
+                  set.warmup ? 'bg-amber-400 text-slate-950' : 'bg-emerald-500 text-slate-950',
+                )}
+              >
+                ✓ Complete {set.warmup ? 'warm-up' : 'set'}
+              </button>
+              <button
+                onClick={() => onSkip(idx)}
+                className="rounded-2xl bg-slate-800 px-4 text-sm font-semibold text-slate-300 transition active:scale-[0.98]"
+                aria-label={`Skip this ${set.warmup ? 'warm-up' : 'set'}`}
+              >
+                Skip
+              </button>
+            </div>
           )}
           {canEndEarly && (
             <button className="w-full text-center text-sm text-slate-400 underline" onClick={() => onNextExercise(true)}>
@@ -194,7 +222,11 @@ export function FocusedExercise({
         </>
       ) : (
         <div className="space-y-3 py-2 text-center">
-          <div className="text-lg font-semibold text-emerald-400">Exercise complete ✓</div>
+          {se.sets.some((s) => s.done) ? (
+            <div className="text-lg font-semibold text-emerald-400">Exercise complete ✓</div>
+          ) : (
+            <div className="text-lg font-semibold text-slate-400">Exercise skipped</div>
+          )}
           {hasNextExercise && (
             <button className="w-full rounded-2xl bg-emerald-500 py-4 font-bold text-slate-950" onClick={() => onNextExercise(false)}>
               Next exercise →

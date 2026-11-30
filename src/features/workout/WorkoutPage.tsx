@@ -8,7 +8,7 @@ import { activeRest, closeRests, sessionElapsedSec, totalRestSec } from '../../d
 import { formatDuration } from '../../domain/time';
 import { lastPerformance } from '../../domain/progress';
 import { prescription } from '../../domain/format';
-import { isWorkingSet, type Session, type SessionExercise } from '../../domain/types';
+import { isClosedSet, isWorkingSet, type Session, type SessionExercise } from '../../domain/types';
 import { lastWarmups, nextOpenSet, prefillSets, swapExercise } from '../../domain/sessionBuilder';
 import { moveItem, movedIndex } from '../../domain/cycle';
 import { SortableList, occurrenceKeys } from '../../ui/SortableList';
@@ -84,7 +84,7 @@ function ActiveWorkout({ sessionId }: { sessionId: string }) {
   const exercises = session.exercises;
   // Header counts working sets only (warm-ups are logged but not counted).
   const doneSets = exercises.reduce((a, e) => a + e.sets.filter(isWorkingSet).length, 0);
-  const totalSets = exercises.reduce((a, e) => a + e.sets.filter((s) => !s.warmup).length, 0);
+  const totalSets = exercises.reduce((a, e) => a + e.sets.filter((s) => !s.warmup && !s.skipped).length, 0);
 
   const firstOpen = exercises.findIndex((e) => nextOpenSet(e) >= 0);
   const exIdx = focus !== null && focus < exercises.length ? focus : firstOpen;
@@ -112,6 +112,15 @@ function ActiveWorkout({ sessionId }: { sessionId: string }) {
     update((s) => startRest({ ...s, exercises: s.exercises.map((x, k) => (k === idx ? next : x)) }, sec));
     setSelSet(null);
     if (nextOpenSet(next) < 0) setFocus(null); // exercise finished → next unfinished one
+  };
+
+  /** Pass over a set: no log, no rest timer, move on to the next open set. */
+  const skip = (i: number) => {
+    if (!se) return;
+    const next = { ...se, sets: se.sets.map((s, k) => (k === i ? { ...s, skipped: true } : s)) };
+    setExercise(exIdx, next);
+    setSelSet(null);
+    if (nextOpenSet(next) < 0) setFocus(null);
   };
 
   const reorder = (from: number, to: number) => {
@@ -201,6 +210,7 @@ function ActiveWorkout({ sessionId }: { sessionId: string }) {
               weightStep={weightStep}
               onChange={(next) => setExercise(exIdx, next)}
               onComplete={complete}
+              onSkip={skip}
               onSwap={(id) => setExercise(exIdx, swapExercise(se, id, done ?? [], weightStep))}
               onNextExercise={(dropRemaining) => {
                 if (dropRemaining) setExercise(exIdx, { ...se, sets: se.sets.filter((s) => s.done) });
@@ -260,9 +270,9 @@ function ActiveWorkout({ sessionId }: { sessionId: string }) {
           itemLabel={(e) => exMap?.get(e.exerciseId)?.name ?? 'exercise'}
           onReorder={reorder}
           renderItem={(e, i, handle) => {
-            const working = e.sets.filter((s) => !s.warmup);
+            const working = e.sets.filter((s) => !s.warmup && !s.skipped);
             const d = working.filter((s) => s.done).length;
-            const complete = e.sets.length > 0 && e.sets.every((s) => s.done);
+            const complete = e.sets.length > 0 && e.sets.every(isClosedSet);
             return (
               <div className={cx('flex items-center gap-1 rounded-xl bg-slate-900 p-1.5 ring-1', i === exIdx ? 'ring-emerald-500/60' : 'ring-slate-800')}>
                 {handle}

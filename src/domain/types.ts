@@ -61,10 +61,15 @@ export interface SetLog {
   completedAt?: number;
   /** Warm-up sets are logged but excluded from stats, PRs and volume. */
   warmup?: boolean;
+  /** Passed over during the workout: not done, not logged, no longer "up next". */
+  skipped?: boolean;
 }
 
 /** A completed set that counts toward stats (not a warm-up). */
 export const isWorkingSet = (s: SetLog) => s.done && !s.warmup;
+
+/** A set that needs no more attention in the live workout: done or skipped. */
+export const isClosedSet = (s: SetLog) => s.done || !!s.skipped;
 
 export interface SessionExercise {
   exerciseId: string;

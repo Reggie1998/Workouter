@@ -1,5 +1,5 @@
 import { lastPerformance } from './progress';
-import type { Session, SessionExercise, SetLog, TemplateItem } from './types';
+import { isClosedSet, type Session, type SessionExercise, type SetLog, type TemplateItem } from './types';
 
 /** All exercises a template slot can use: default first, then alternatives (deduped). */
 export function slotOptions(item: Pick<TemplateItem, 'exerciseId' | 'alternatives'>): string[] {
@@ -111,12 +111,12 @@ export function setWeight(se: SessionExercise, index: number, weight: number): S
   return {
     ...se,
     sets: se.sets.map((s, k) =>
-      k === index ? { ...s, weight } : k > index && !target.warmup && !s.warmup && !s.done ? { ...s, weight } : s,
+      k === index ? { ...s, weight } : k > index && !target.warmup && !s.warmup && !isClosedSet(s) ? { ...s, weight } : s,
     ),
   };
 }
 
-/** Index of the next set to do, or -1 when every set is done. */
+/** Index of the next set to do, or -1 when every set is done or skipped. */
 export function nextOpenSet(se: SessionExercise): number {
-  return se.sets.findIndex((s) => !s.done);
+  return se.sets.findIndex((s) => !isClosedSet(s));
 }

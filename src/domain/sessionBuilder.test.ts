@@ -120,4 +120,11 @@ describe('setWeight (carry forward)', () => {
     expect(nextOpenSet(se)).toBe(2);
     expect(nextOpenSet({ ...se, sets: se.sets.map((s) => ({ ...s, done: true })) })).toBe(-1);
   });
+
+  it('skipped sets are passed over and never follow weight changes', () => {
+    const skipped = { ...se, sets: se.sets.map((s, i) => (i === 2 ? { ...s, skipped: true } : s)) };
+    expect(nextOpenSet(skipped)).toBe(3);
+    expect(nextOpenSet({ ...skipped, sets: skipped.sets.map((s, i) => (i === 3 ? { ...s, skipped: true } : s)) })).toBe(-1);
+    expect(setWeight({ ...skipped, sets: skipped.sets.map((s, i) => (i === 1 ? { ...s, done: false } : s)) }, 1, 85).sets.map((s) => s.weight)).toEqual([40, 85, 80, 85]);
+  });
 });
